@@ -1,0 +1,99 @@
+--- a/src/sd/sd_client.cpp	2026-11-15 02:33:44.000000000 +0100
++++ b/src/sd/sd_client.cpp	2026-11-19 11:58:31.058308068 +0100
+@@ -274,7 +274,8 @@
+     /** @implements REQ_SD_120_E01, REQ_SD_123_E01, REQ_SD_211, REQ_SD_230, REQ_SD_231, REQ_SD_232, REQ_SD_234, REQ_SD_240, REQ_SD_241, REQ_SD_270, REQ_SD_818, REQ_SD_331
+      *  @satisfies feat_req_someipsd_818, feat_req_someipsd_322, feat_req_someipsd_1191, feat_req_someipsd_1192
+      */
+-    bool subscribe_eventgroup(uint16_t service_id, uint16_t instance_id, uint16_t eventgroup_id) {
++    bool subscribe_eventgroup(uint16_t service_id, uint16_t instance_id, uint16_t eventgroup_id,
++                             uint16_t local_data_port = 0) {
+         if (!running_) {
+             return false;
+         }
+@@ -289,11 +290,16 @@
+                              eventgroup_id;
+ 
+         bool peer_explicit = false;
++        // REQ_SD_818/REQ_SD_341 (peer interop): the Subscribe entry's InterfaceMajorVersion must match
++        // the version the peer actually offered (any value, not just 0x01), or a strict SD peer (e.g.
++        // lg-someip's ServiceManager) rejects the subscription with a "Major number Error".
++        uint8_t peer_major_version = 0x01;
+         {
+             platform::ScopedLock const lock(available_services_mutex_);
+             const auto cached = cached_services_.find(make_service_key(service_id, instance_id));
+             if (cached != cached_services_.end()) {
+                 peer_explicit = cached->second.explicit_initial_data;
++                peer_major_version = cached->second.instance.major_version;
+             }
+         }
+ 
+@@ -311,7 +317,7 @@
+             sub.service_id = service_id;
+             sub.instance_id = instance_id;
+             sub.eventgroup_id = eventgroup_id;
+-            sub.major_version = 0x01;
++            sub.major_version = peer_major_version;
+             sub.ttl_seconds = 3600;
+             sub.state = SubscriptionState::PENDING_ACK;
+             // Preserve prior multicast ownership across replay / resubscribe so
+@@ -342,7 +348,7 @@
+         subscribe_entry.set_service_id(service_id);
+         subscribe_entry.set_instance_id(instance_id);
+         subscribe_entry.set_eventgroup_id(eventgroup_id);
+-        subscribe_entry.set_major_version(0x01);
++        subscribe_entry.set_major_version(peer_major_version);
+         subscribe_entry.set_ttl(3600);
+         subscribe_entry.set_initial_data_requested(request_initial);
+ 
+@@ -355,7 +361,7 @@
+             stop_entry.set_service_id(service_id);
+             stop_entry.set_instance_id(instance_id);
+             stop_entry.set_eventgroup_id(eventgroup_id);
+-            stop_entry.set_major_version(0x01);
++            stop_entry.set_major_version(peer_major_version);
+             stop_entry.set_ttl(0);
+             stop_entry.set_index1(0);
+             stop_entry.set_num_opts1(1);
+@@ -371,7 +377,7 @@
+ 
+         IPv4EndpointOption endpoint_option;
+         endpoint_option.set_ipv4_address_from_string(config_.unicast_address);
+-        endpoint_option.set_port(transport_.get_local_endpoint().get_port());
++        endpoint_option.set_port(local_data_port != 0 ? local_data_port : transport_.get_local_endpoint().get_port());
+         endpoint_option.set_protocol(0x11);  // UDP
+         sd_message.add_option(std::move(endpoint_option));
+ 
+@@ -415,11 +421,20 @@
+             return false;
+         }
+ 
++        uint8_t peer_major_version = 0x01;
++        {
++            platform::ScopedLock const lock(available_services_mutex_);
++            const auto cached = cached_services_.find(make_service_key(service_id, instance_id));
++            if (cached != cached_services_.end()) {
++                peer_major_version = cached->second.instance.major_version;
++            }
++        }
++
+         EventGroupEntry unsubscribe_entry(EntryType::STOP_SUBSCRIBE_EVENTGROUP);
+         unsubscribe_entry.set_service_id(service_id);
+         unsubscribe_entry.set_instance_id(instance_id);
+         unsubscribe_entry.set_eventgroup_id(eventgroup_id);
+-        unsubscribe_entry.set_major_version(0x01);
++        unsubscribe_entry.set_major_version(peer_major_version);
+         unsubscribe_entry.set_ttl(0);  // TTL = 0 means unsubscribe
+ 
+         SdMessage sd_message;
+@@ -1466,8 +1481,9 @@
+     return impl()->unsubscribe_service(service_id);
+ }
+ 
+-bool SdClient::subscribe_eventgroup(uint16_t service_id, uint16_t instance_id, uint16_t eventgroup_id) {
+-    return impl()->subscribe_eventgroup(service_id, instance_id, eventgroup_id);
++bool SdClient::subscribe_eventgroup(uint16_t service_id, uint16_t instance_id, uint16_t eventgroup_id,
++                                   uint16_t local_data_port) {
++    return impl()->subscribe_eventgroup(service_id, instance_id, eventgroup_id, local_data_port);
+ }
+ 
+ bool SdClient::unsubscribe_eventgroup(uint16_t service_id, uint16_t instance_id, uint16_t eventgroup_id) {

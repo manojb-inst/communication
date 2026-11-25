@@ -1,0 +1,58 @@
+--- a/src/sd/sd_client.cpp	2026-11-15 02:33:44.000000000 +0100
++++ b/src/sd/sd_client.cpp	2026-11-19 16:40:58.000000000 +0100
+@@ -1003,8 +1003,16 @@
+                 take_cached_services_for_channel(sd_peer, rebooted_services);
+             }
+         }
++        // Only the "service unavailable" notification fires now, not the subscription replay: a
++        // channel reboot is almost always bundled with a fresh OfferService for the same service in
++        // this very datagram (see the entries loop below), and replaying a Subscribe before that
++        // fresh offer is processed would still find cached_services_ cleared by
++        // take_cached_services_for_channel() above, falling back to the wrong default
++        // InterfaceMajorVersion and getting the resubscribe rejected by strict peers (e.g.
++        // lg-someip's ServiceManager, "Major number Error"). The replay is deferred below, after the
++        // entries loop has had a chance to repopulate the cache with the service's real version.
+         for (const auto& instance : rebooted_services) {
+-            handle_remote_reboot(instance);
++            notify_service_unavailable(instance);
+         }
+         if (channel_rebooted) {
+             platform::ScopedLock const lock(available_services_mutex_);
+@@ -1049,6 +1057,12 @@
+                     break;
+             }
+         }
++
++        // Deferred from above: cached_services_ now has this datagram's fresh offer (if any), so a
++        // replayed Subscribe uses the service's real InterfaceMajorVersion instead of a stale guess.
++        for (const auto& instance : rebooted_services) {
++            replay_subscriptions(instance.service_id, instance.instance_id);
++        }
+     }
+ 
+     /** @implements REQ_SD_160, REQ_SD_161, REQ_SD_211, REQ_SD_230, REQ_SD_234, REQ_SD_240, REQ_SD_346, REQ_SD_348, REQ_SD_1084, REQ_SD_343
+@@ -1398,6 +1412,15 @@
+ 
+     /** @implements REQ_SD_340, REQ_SD_341, REQ_SD_342, REQ_SD_343, REQ_SD_344, REQ_SD_346, REQ_SD_348 */
+     void handle_remote_reboot(const ServiceInstance& instance) {
++        notify_service_unavailable(instance);
++        replay_subscriptions(instance.service_id, instance.instance_id);
++    }
++
++    /// Just the "service unavailable" half of handle_remote_reboot(), split out so
++    /// process_sd_entries() can fire it immediately (correct availability-transition order) while
++    /// deferring the replay_subscriptions() half until after this datagram's own entries (which may
++    /// carry a fresh offer for the same service) have been processed. See the call site's comment.
++    void notify_service_unavailable(const ServiceInstance& instance) {
+         ServiceUnavailableCallback unavail_cb;
+         {
+             platform::ScopedLock const lock(subscriptions_mutex_);
+@@ -1409,8 +1432,6 @@
+         if (unavail_cb) {
+             unavail_cb(instance);
+         }
+-
+-        replay_subscriptions(instance.service_id, instance.instance_id);
+     }
+ 
+     void replay_subscriptions(uint16_t service_id, uint16_t instance_id) {

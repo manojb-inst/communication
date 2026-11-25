@@ -1,0 +1,27 @@
+--- a/include/sd/sd_server.h	2026-11-19 13:33:29.186544795 +0100
++++ b/include/sd/sd_server.h	2026-11-19 13:34:03.329652943 +0100
+@@ -14,6 +14,7 @@
+ #ifndef SOMEIP_SD_SERVER_H
+ #define SOMEIP_SD_SERVER_H
+ 
++#include "sd_session_state.h"
+ #include "sd_types.h"
+ #include "transport/endpoint.h"
+ #include "transport/transport.h"
+@@ -55,6 +56,16 @@
+     SdServer(const SdConfig& config, transport::ITransport& transport);
+ 
+     /**
++     * @brief Borrow an exclusive transport *and* share SD session-id state with a co-located SdClient.
++     * @param config SD configuration.
++     * @param transport As above.
++     * @param shared_session_state Must outlive this server and be shared with the SdClient instance that
++     *        presents the same source address to peers (see SdSharedSessionState's class doc for why).
++     */
++    SdServer(const SdConfig& config, transport::ITransport& transport,
++             SdSharedSessionState& shared_session_state);
++
++    /**
+      * @brief Destructor
+      */
+     ~SdServer();

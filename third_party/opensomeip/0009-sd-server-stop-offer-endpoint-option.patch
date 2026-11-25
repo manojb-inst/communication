@@ -1,0 +1,30 @@
+--- a/src/sd/sd_server.cpp	2026-11-19 13:44:32.301151822 +0100
++++ b/src/sd/sd_server.cpp	2026-11-19 13:44:32.325416608 +0100
+@@ -618,10 +618,27 @@
+         stop_entry.set_major_version(service.instance.major_version);
+         stop_entry.set_minor_version(service.instance.minor_version);
+         stop_entry.set_ttl(0);  // TTL = 0 means stop offering
++        // Some SD peers (confirmed against lg-someip's ServiceManager::on_external_message, which warns
++        // "There is no endpoint in OfferService Message" and then ignores the entry) expect a
++        // Stop-Offer-Service entry to still reference an IPv4Endpoint option, exactly like the original
++        // Offer-Service entry, even though TTL=0 makes the endpoint itself moot. Attach the same option
++        // send_service_offer() does so a strict peer actually accepts this as a stop, not just offer_service().
++        stop_entry.set_index1(0);
++        stop_entry.set_num_opts1(1);
+ 
+         SdMessage sd_message;
+         sd_message.add_entry(std::move(stop_entry));
+ 
++        IPv4EndpointOption endpoint_option;
++        platform::String<> ep_ip;
++        uint16_t ep_port = 0;
++        if (parse_endpoint_string(service.unicast_endpoint, ep_ip, ep_port)) {
++            endpoint_option.set_ipv4_address_from_string(ep_ip);
++            endpoint_option.set_port(ep_port);
++            endpoint_option.set_protocol(service.instance.protocol);
++            sd_message.add_option(std::move(endpoint_option));
++        }
++
+         const uint16_t session_id = stamp_multicast_tx(sd_message);
+         auto serialized = sd_message.serialize();
+         if (serialized.empty()) {

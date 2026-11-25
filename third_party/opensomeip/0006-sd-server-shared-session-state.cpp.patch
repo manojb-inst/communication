@@ -1,0 +1,107 @@
+--- a/src/sd/sd_server.cpp	2026-11-19 13:33:29.191711995 +0100
++++ b/src/sd/sd_server.cpp	2026-11-19 13:34:29.738782732 +0100
+@@ -86,6 +86,16 @@
+           running_(false) {
+     }
+ 
++    SdServerImpl(const SdConfig& config, transport::ITransport& transport,
++                 SdSharedSessionState& shared_session_state)
++        : config_(config),
++          transport_session_(transport),
++          transport_(transport_session_.get()),
++          multicast_(transport_session_.multicast()),
++          running_(false),
++          shared_session_state_(&shared_session_state) {
++    }
++
+     ~SdServerImpl() override
+     {
+ #ifdef __cpp_exceptions
+@@ -1013,42 +1023,56 @@
+     mutable platform::Mutex sd_multicast_mutex_;
+     std::atomic<bool> running_;
+ 
++    // Owned fallback storage, used unless shared_session_state_ is injected (see MulticastSessionId() etc.).
+     SdSessionIdCounter multicast_session_id_;
+     platform::UnorderedMap<platform::String<>, SdSessionIdCounter, 16> unicast_session_ids_;
+     mutable platform::Mutex session_id_mutex_;
++    SdSharedSessionState* shared_session_state_{nullptr};
++
++    SdSessionIdCounter& MulticastSessionId() {
++        return shared_session_state_ != nullptr ? shared_session_state_->multicast_session_id
++                                                 : multicast_session_id_;
++    }
++    platform::UnorderedMap<platform::String<>, SdSessionIdCounter, 16>& UnicastSessionIds() {
++        return shared_session_state_ != nullptr ? shared_session_state_->unicast_session_ids
++                                                 : unicast_session_ids_;
++    }
++    platform::Mutex& SessionIdMutex() {
++        return shared_session_state_ != nullptr ? shared_session_state_->mutex : session_id_mutex_;
++    }
+ 
+     SdServer::SubscriptionAcceptedCallback subscription_accepted_cb_;
+     mutable platform::Mutex callback_mutex_;
+ 
+     uint16_t stamp_multicast_tx(SdMessage& message) {
+-        platform::ScopedLock const lock(session_id_mutex_);
+-        apply_sd_tx_flags(message, multicast_session_id_);
+-        return multicast_session_id_.next();
++        platform::ScopedLock const lock(SessionIdMutex());
++        apply_sd_tx_flags(message, MulticastSessionId());
++        return MulticastSessionId().next();
+     }
+ 
+     uint16_t stamp_unicast_tx(SdMessage& message, const platform::String<>& peer) {
+-        platform::ScopedLock const lock(session_id_mutex_);
+-        if (unicast_session_ids_.size() >= unicast_session_ids_.max_size() &&
+-            unicast_session_ids_.find(peer) == unicast_session_ids_.end()) {
++        platform::ScopedLock const lock(SessionIdMutex());
++        auto& ids = UnicastSessionIds();
++        if (ids.size() >= ids.max_size() && ids.find(peer) == ids.end()) {
+             return 0;
+         }
+-        auto& counter = unicast_session_ids_[peer];
++        auto& counter = ids[peer];
+         apply_sd_tx_flags(message, counter);
+         return counter.next();
+     }
+ 
+     uint16_t next_multicast_session_id() {
+-        platform::ScopedLock const lock(session_id_mutex_);
+-        return multicast_session_id_.next();
++        platform::ScopedLock const lock(SessionIdMutex());
++        return MulticastSessionId().next();
+     }
+ 
+     uint16_t next_unicast_session_id(const platform::String<>& peer) {
+-        platform::ScopedLock const lock(session_id_mutex_);
+-        if (unicast_session_ids_.size() >= unicast_session_ids_.max_size() &&
+-            unicast_session_ids_.find(peer) == unicast_session_ids_.end()) {
++        platform::ScopedLock const lock(SessionIdMutex());
++        auto& ids = UnicastSessionIds();
++        if (ids.size() >= ids.max_size() && ids.find(peer) == ids.end()) {
+             return 0;
+         }
+-        return unicast_session_ids_[peer].next();
++        return ids[peer].next();
+     }
+ };
+ 
+@@ -1078,6 +1102,17 @@
+ }
+ #endif
+ 
++SdServer::SdServer(const SdConfig& config, transport::ITransport& transport,
++                   SdSharedSessionState& shared_session_state)
++#ifdef SOMEIP_STATIC_ALLOC
++{
++    new (impl_storage_) SdServerImpl(config, transport, shared_session_state);
++}
++#else
++    : impl_(std::make_unique<SdServerImpl>(config, transport, shared_session_state)) {
++}
++#endif
++
+ SdServer::~SdServer() {
+ #ifdef SOMEIP_STATIC_ALLOC
+     impl()->~SdServerImpl();

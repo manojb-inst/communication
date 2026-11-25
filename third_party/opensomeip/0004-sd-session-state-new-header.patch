@@ -1,0 +1,51 @@
+--- /dev/null
++++ b/include/sd/sd_session_state.h	2026-11-19 13:33:49.406179783 +0100
+@@ -0,0 +1,48 @@
++/********************************************************************************
++ * Copyright (c) 2026 Contributors to the Eclipse Foundation
++ *
++ * See the NOTICE file(s) distributed with this work for additional
++ * information regarding copyright ownership.
++ *
++ * This program and the accompanying materials are made available under the
++ * terms of the Apache License Version 2.0 which is available at
++ * https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ ********************************************************************************/
++
++#ifndef SOMEIP_SD_SESSION_STATE_H
++#define SOMEIP_SD_SESSION_STATE_H
++
++#include "platform/containers.h"
++#include "platform/thread.h"
++#include "sd/sd_types.h"
++
++namespace someip::sd {
++
++/**
++ * @brief Shared SD session-id state for co-located SdServer + SdClient instances.
++ *
++ * SdServer and SdClient each normally own an independent SdSessionIdCounter (one for multicast tx, one
++ * per-peer map for unicast tx). That is correct when each has its own distinct source address, but when
++ * both are injected with transports that present the *same* source address to peers (e.g. sharing one
++ * socket to work around SO_REUSEPORT's unicast delivery ambiguity, see this repository's
++ * experimental/someip_sd daemon), their independent, interleaved session-id sequences look like a single,
++ * non-monotonic sequence to that peer. A strict peer's reboot-detection logic (observed against
++ * lg-someip's ServiceManager) then intermittently and incorrectly concludes this host rebooted, causing
++ * offered-service availability to flap for connected subscribers.
++ *
++ * Constructing both SdServer and SdClient with a reference to the same SdSharedSessionState (via the
++ * matching constructor overload) makes them advance one shared counter per channel instead, keeping the
++ * sequence monotonic from the peer's point of view.
++ */
++class SdSharedSessionState {
++public:
++    SdSessionIdCounter multicast_session_id;
++    platform::UnorderedMap<platform::String<>, SdSessionIdCounter, 16> unicast_session_ids;
++    mutable platform::Mutex mutex;
++};
++
++}  // namespace someip::sd
++
++#endif // SOMEIP_SD_SESSION_STATE_H

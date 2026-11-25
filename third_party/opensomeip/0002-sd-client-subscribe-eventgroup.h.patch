@@ -1,0 +1,19 @@
+--- a/include/sd/sd_client.h	2026-11-15 02:33:44.000000000 +0100
++++ b/include/sd/sd_client.h	2026-11-19 11:58:31.057884144 +0100
+@@ -130,7 +130,15 @@
+      * @param eventgroup_id Event group ID
+      * @return true if subscription request sent, false on error
+      */
+-    bool subscribe_eventgroup(uint16_t service_id, uint16_t instance_id, uint16_t eventgroup_id);
++    /**
++     * @param local_data_port When non-zero, advertised in the outgoing Subscribe's IPv4Endpoint option
++     *        instead of this SdClient's own SD transport port, so the provider sends notifications to a
++     *        dedicated per-service data port (matching deployments, such as this repo's
++     *        experimental/someip_sd daemon, that configure one UDP port per consumed service rather than
++     *        sharing the SD client's own transport port for application data).
++     */
++    bool subscribe_eventgroup(uint16_t service_id, uint16_t instance_id, uint16_t eventgroup_id,
++                             uint16_t local_data_port = 0);
+ 
+     /**
+      * @brief Unsubscribe from event group

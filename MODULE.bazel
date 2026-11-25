@@ -438,6 +438,88 @@ http_archive(
     url = "https://registry.npmjs.org/@microsoft/sarif-multitool-linux/-/sarif-multitool-linux-5.6.0.tgz",
 )
 
+# Experimental SOME/IP service discovery prototype (//experimental/someip_sd), based on lg-someip.
+# rapidjson is no dev_dependency so that @lg_someip also resolves when this module is not the root.
+bazel_dep(name = "rapidjson", version = "1.1.0.bcr.20250205")
+# opensomeip is a Bazel-native SOME/IP implementation providing SdServer/SdClient/UdpTransport,
+# replacing the lg-someip components in the daemon; also not a dev_dependency so it resolves
+# for the experimental/someip_sd module.
+bazel_dep(name = "opensomeip", version = "0.2.2")
+
+LG_SOMEIP_COMMIT = "d09656e58ab130d72b0f5adf19a3d9cb6126d7af"
+
+http_archive(
+    name = "lg_someip",
+    build_file = "//third_party/lg_someip:lg_someip.BUILD",
+    patch_args = ["-p1"],
+    patches = [
+        "//third_party/lg_someip:0001-fix-subscribe-ack-multicast-reset.patch",
+        "//third_party/lg_someip:0002-serialize-message-processing.patch",
+    ],
+    sha256 = "9af6125148555f2bdfb0c9b7246988b1ca4d6d5865c6a5fb50aaf98949b84460",
+    strip_prefix = "lg-someip-{commit}".format(commit = LG_SOMEIP_COMMIT),
+    urls = ["https://github.com/LGE-OSS/lg-someip/archive/{commit}.tar.gz".format(commit = LG_SOMEIP_COMMIT)],
+)
+
+# Experimental SOME/IP service discovery replacement with opensomeip (//experimental/someip_sd).
+# opensomeip is Bazel-native and provides SdServer/SdClient/UdpTransport/EventPublisher/EventSubscriber.
+# opensomeip v0.2.2's own BUILD.bazel/opensomeip.bzl compiles its sources with only -Wall -Wextra -Wpedantic
+# (no -Werror of its own), but this workspace's gcc_toolchain enables -Werror by default for every cc
+# target; patch opensomeip's copts so its (upstream, not ours to fix) switch-enum/conversion warnings do
+# not fail the build.
+# Patch 2 fixes two upstream interop bugs in SdClient::(un)subscribe_eventgroup(), both discovered via this
+# module's own someip_sd_docker_test peer-interop integration test (a real, unmodified lg-someip peer):
+# - it hardcoded the SD Subscribe entry's InterfaceMajorVersion to 0x01 regardless of the major version the
+#   peer actually offered, which a strict SD peer (lg-someip's ServiceManager) rejects with "Major number
+#   Error" whenever the offered service uses major version 0 (the common default);
+# - the outgoing Subscribe's IPv4Endpoint option always advertised the SD client's own (SD-only) transport
+#   port, so a provider's notifications arrived on the wrong port for any deployment — such as this
+#   daemon's, see ServiceConfigEntry::port in daemon/opensomeip_config.h — that dedicates a separate UDP
+#   port per consumed service for application data; fixed by adding an optional local_data_port parameter.
+# Patch 4 (0004-0008) fixes a confirmed co-location bug found while validating this daemon's TX leg (the
+# daemon offering a service to the same lg-someip peer): SdServer and SdClient each keep an independent
+# SdSessionIdCounter for SD tx. When both are injected with transports presenting the same source address
+# (this daemon shares one SD socket between them, see experimental/someip_sd's SharedSdTransport), their
+# interleaved, independent session-id sequences look non-monotonic to the peer, which (confirmed against
+# lg-someip's ServiceManager) intermittently treats that as a reboot and flaps the offered service's
+# availability. Adds a new SdSharedSessionState type (0004) and optional constructor overloads on
+# SdServer/SdClient (0005-0008) so both can be given the *same* counter/mutex instead.
+# Patch 9 fixes another confirmed TX-leg bug: SdServer::send_service_stop_offer() sends a Stop-Offer-Service
+# entry with no IPv4Endpoint option at all, which lg-someip's ServiceManager::on_external_message rejects
+# with "There is no endpoint in OfferService Message" and then ignores — so a subscriber never actually
+# learns the service stopped. Fixed by attaching the same endpoint option send_service_offer() does.
+# Patch 10 fixes a bug found while validating this daemon's QNX dual-QEMU integration test
+# (someip_sd_dual_qemu_test): SdClient::process_sd_entries() detects an SD channel reboot (whether a real
+# one or a false positive, e.g. from the session-id non-monotonicity observed under this test's QEMU/TCG
+# virtual network) and calls handle_remote_reboot() — which both notifies "service unavailable" *and*
+# immediately replays any tracked eventgroup subscriptions — *before* processing this same datagram's own
+# SD entries. Since a reboot is normally bundled with a fresh OfferService for the same service in that
+# very datagram, and take_cached_services_for_channel() has just cleared cached_services_ for this peer,
+# the replayed Subscribe falls back to the wrong default InterfaceMajorVersion and gets rejected by a
+# strict peer (lg-someip's ServiceManager, "Major number Error") — repeatedly, since each rejected replay
+# triggers another round. Fixed by splitting handle_remote_reboot() so only the "unavailable" notification
+# fires early (preserving the correct availability-transition order) while the subscription replay is
+# deferred until after this datagram's entries (and so cached_services_) have been processed.
+archive_override(
+    module_name = "opensomeip",
+    patch_args = ["-p1"],
+    patches = [
+        "//third_party/opensomeip:0001-relax-compiler-warnings.patch",
+        "//third_party/opensomeip:0002-sd-client-subscribe-eventgroup.h.patch",
+        "//third_party/opensomeip:0003-sd-client-subscribe-eventgroup.cpp.patch",
+        "//third_party/opensomeip:0004-sd-session-state-new-header.patch",
+        "//third_party/opensomeip:0005-sd-server-shared-session-state.h.patch",
+        "//third_party/opensomeip:0006-sd-server-shared-session-state.cpp.patch",
+        "//third_party/opensomeip:0007-sd-client-shared-session-state.h.patch",
+        "//third_party/opensomeip:0008-sd-client-shared-session-state.cpp.patch",
+        "//third_party/opensomeip:0009-sd-server-stop-offer-endpoint-option.patch",
+        "//third_party/opensomeip:0010-sd-client-defer-reboot-subscription-replay.patch",
+    ],
+    sha256 = "e600a14d7b299b4fd71edee5e12da39998fc9d545f099541634be0198794a359",
+    strip_prefix = "opensomeip-0.2.2",
+    urls = ["https://github.com/vtz/opensomeip/archive/refs/tags/v0.2.2.tar.gz"],
+)
+
 register_toolchains(
     "//bazel/toolchains:sphinx_toolchain",
     dev_dependency = True,

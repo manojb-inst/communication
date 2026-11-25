@@ -1,0 +1,24 @@
+--- a/opensomeip.bzl	2026-11-19 11:41:19.297865221 +0100
++++ b/opensomeip.bzl	2026-11-19 11:41:30.068655673 +0100
+@@ -62,6 +62,13 @@
+     "src/e2e/e2e_crc.cpp",
+ ]
+ 
++# This workspace's gcc_toolchain (see MODULE.bazel's gcc_toolchains.toolchain(..., extra_cxxflags =
++# [..., "-Wswitch-enum", ...], extra_enabled_features = [".../treat_warnings_as_errors", ...])) appends
++# "-Wswitch-enum -Werror -Wconversion ..." to *every* compile action, after any per-target copts, so
++# opensomeip's own upstream -Wno-switch-enum/-Wno-error=conversion copts (see _COPTS above) cannot
++# suppress them. "score_communication_treat_warnings_as_errors" is a toggleable Bazel feature (unlike the
++# unconditional extra_cxxflags), so disable only that one: the warnings still print, they just do not fail
++# this (upstream, not ours to fix) build.
+ def _host_library(name, local_defines = [], testonly = False, visibility = ["//visibility:public"]):
+     native.cc_library(
+         name = name,
+@@ -74,6 +81,7 @@
+         includes = OPENSOMEIP_INCLUDES,
+         copts = _COPTS,
+         local_defines = local_defines,
++        features = ["-score_communication_treat_warnings_as_errors"],
+         linkopts = _LINKOPTS,
+         visibility = visibility,
+     )
