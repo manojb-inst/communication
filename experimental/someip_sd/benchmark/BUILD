@@ -21,7 +21,7 @@ load("//score/mw/com/test:pkg_application.bzl", "pkg_application")
 
 # SOME/IP round-trip benchmark: the benchmarked side publishes "ping" and receives "pong"; a remote reflector on
 # lg-someip echoes every ping. The wire contract (bench_protocol.h) is shared with the benchmark applications of
-# other stacks (e.g. an AUTOSAR ara::com stack), so only the benchmarked side differs between measurements.
+# other reference SOME/IP stacks, so only the benchmarked side differs between measurements.
 
 _LINUX_OR_QNX = select({
     "@platforms//os:linux": [],

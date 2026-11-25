@@ -11,11 +11,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 # *******************************************************************************
-# Runs the mixed load benchmark on IPNext hardware from a Linux host in the target's network (e.g. the jump server),
+# Runs the mixed load benchmark on hardware from a Linux host in the target's network (e.g. the jump server),
 # end to end: deploys the target bundle, starts the load peer on this host, runs the benchmark on the target, stops
 # the peer, fetches the results, prints the report and resets the target. It can be run repeatedly; each run gets its
 # own directory. Stacks: "iosock" (io-sock event module, run_target.sh --app someip_load_lola) or "vector" (the
-# image's Vector ara::com stack someipd_posix, safe-posix-platform someip_bench/load, run_target_vector_load.sh).
+# image's reference SOME/IP stack, reference middleware, reference benchmark).
 #
 # usage: run_hw_load.sh [options] [-- someip_load_lola/SomeipLoadAra options, default --cpu-scales 0.25,0.5]
 #   --stack iosock|vector     default iosock
@@ -27,7 +27,7 @@
 #   --diag <qqvp_diag.py>     DoIP tool of safe-posix-platform (someip_bench/qqvp), default ./qqvp_diag.py; resets the
 #                             target before the run if the event module is still loaded, and after the run
 #   --no-reset                keep the target as it is after the run (module loaded, someipd_posix stopped)
-#   --target <ssh host>       default ipnext;           --target-ip <ip>   default 160.48.199.101
+#   --target <ssh host>       default hw-target;        --target-ip <ip>   default 160.48.199.101
 #   --host-ip <ip>            default 160.48.199.15;    --interface <if>   default vlan_73
 #   --target-rx-port <port>   default 31338;            --peer-rx-port <port> default 34501
 #   --target-dir <dir>        bundle directory on the target, default /persistent/someip_bench
@@ -42,7 +42,7 @@ TARGET_BUNDLE=""
 PEER_BUNDLE=$PWD/load_host_bundle.tar.gz
 DIAG=$PWD/qqvp_diag.py
 RESET_AFTER=1
-TARGET=ipnext
+TARGET=hw-target
 TARGET_IP=160.48.199.101
 HOST_IP=160.48.199.15
 INTERFACE=vlan_73
@@ -75,7 +75,7 @@ done
 case "$STACK" in
     iosock) DEPLOY_NAME=someip_load; TITLE="io-sock event module"
         TARGET_BUNDLE=${TARGET_BUNDLE:-$PWD/load_target_bundle.tar.gz} ;;
-    vector) DEPLOY_NAME=someip_load_vector; TITLE="Vector ara::com, someipd_posix"
+    vector) DEPLOY_NAME=someip_load_vector; TITLE="Reference SOME/IP middleware, someipd_posix"
         TARGET_BUNDLE=${TARGET_BUNDLE:-$PWD/vector_load_target_bundle.tar.gz} ;;
     *) echo "run_hw_load: unknown stack $STACK"; exit 1 ;;
 esac
@@ -86,7 +86,7 @@ fi
 # The peer must follow the target's rate scale and CPU sweep.
 PEER_ARGS=(--rx-port "$PEER_RX_PORT")
 if [ "$STACK" = vector ]; then
-    # ara::core::Vector payload: 4 byte length field before the benchmark header.
+    # Reference middleware payload: 4 byte length field before the benchmark header.
     PEER_ARGS+=(--payload-offset 4)
 fi
 for ((i = 0; i + 1 < ${#APP_ARGS[@]}; i++)); do
